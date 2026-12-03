@@ -20,12 +20,28 @@
               <th>封存号</th>
               <th>等级</th>
               <th>净重</th>
-              <th>状态</th>
+              <th>证面状态</th>
+              <th>最新复检</th>
             </tr>
           </thead>
           <tbody id="sb-cert-tbody"></tbody>
         </table>
       </div>
+      <form id="sb-recheck-form" class="sb-form" style="margin-top:1.25rem">
+        <h3 style="margin:0;color:var(--sb-ocean)">复检登记（CRY-02 暂扣裁定）</h3>
+        <p class="sb-footnote">复检判 fail 即对该证触发分级暂扣：证面旧合格印泥保留，但发运/堆坨闸口按最新复检结论亮红灯。</p>
+        <div class="sb-field"><label>分级证ID</label><input name="cert_id" type="number" required /></div>
+        <div class="sb-field">
+          <label>复检结论</label>
+          <select name="result">
+            <option value="fail">未过（暂扣·禁发运）</option>
+            <option value="pass">通过（恢复绿灯）</option>
+          </select>
+        </div>
+        <div class="sb-field"><label>复检说明</label><input name="reason" placeholder="如：午后返潮水分超标 / 风停复检达标" /></div>
+        <div class="sb-field"><label>复检人 / 司磅长双签</label><input name="witness" placeholder="质检·周岚 / 司磅长竹册双签" /></div>
+        <button type="submit" class="sb-btn">登记复检结论</button>
+      </form>
       <form id="sb-grade-form" class="sb-form" style="margin-top:1.25rem">
         <h3 style="margin:0;color:var(--sb-ocean)">签发正式分级证</h3>
         <div class="sb-field"><label>封存快照ID</label><input name="brine_seal_id" type="number" required /></div>

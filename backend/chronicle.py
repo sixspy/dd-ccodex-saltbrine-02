@@ -36,7 +36,14 @@ class ChronicleService(StoreBindingMixin):
                 "SELECT COUNT(*) AS c FROM sb_brine_seal WHERE status='sealed'"
             )["c"],
             "grades_ok": self.store.fetch_one(
-                "SELECT COUNT(*) AS c FROM sb_crystal_grade WHERE qualified=1 AND voided=0"
+                """
+                SELECT COUNT(*) AS c FROM sb_crystal_grade g
+                WHERE g.qualified=1 AND g.voided=0
+                  AND COALESCE((
+                      SELECT r.result FROM sb_cert_recheck r
+                      WHERE r.cert_id=g.id ORDER BY r.id DESC LIMIT 1
+                  ), 'pass') <> 'fail'
+                """
             )["c"],
             "mounds": self.store.fetch_one("SELECT COUNT(*) AS c FROM sb_salt_mound")["c"],
             "ships": self.store.fetch_one("SELECT COUNT(*) AS c FROM sb_shipment")["c"],
@@ -56,6 +63,18 @@ class ChronicleService(StoreBindingMixin):
         )["c"]
         if unqualified_grades:
             violations.append(f"存在 {unqualified_grades} 张不合格分级证")
+        held_grades = self.store.fetch_one(
+            """
+            SELECT COUNT(*) AS c FROM sb_crystal_grade g
+            WHERE g.voided=0
+              AND (SELECT r.result FROM sb_cert_recheck r
+                   WHERE r.cert_id=g.id ORDER BY r.id DESC LIMIT 1) = 'fail'
+            """
+        )["c"]
+        if held_grades:
+            violations.append(
+                f"存在 {held_grades} 张复检未过暂扣分级证（GRADE_HOLD，禁止发运扣余）"
+            )
         return {"stats": stats, "violations": violations, "healthy": len(violations) == 0}
 
     def describe_mound(self, mound_id: int) -> Optional[Dict[str, Any]]:

@@ -27,17 +27,90 @@ class CrystalGradeFlow(StoreBindingMixin):
 
     def list_certs(self, only_qualified: bool = False, limit: int = 60) -> List[Dict[str, Any]]:
         sql = """
-            SELECT g.*, s.seal_code, s.sealed_brix
+            SELECT g.*, s.seal_code, s.sealed_brix,
+                   (SELECT r.result FROM sb_cert_recheck r
+                      WHERE r.cert_id=g.id ORDER BY r.id DESC LIMIT 1) AS recheck_result
             FROM sb_crystal_grade g
             JOIN sb_brine_seal s ON s.id=g.brine_seal_id
             WHERE g.voided=0
         """
         params: List[Any] = []
         if only_qualified:
-            sql += " AND g.qualified=1"
+            # 甲口径「有效合格」：证面 qualified=1 且最新复检不是 fail 暂扣。
+            sql += (
+                " AND g.qualified=1 AND COALESCE("
+                "(SELECT r.result FROM sb_cert_recheck r "
+                " WHERE r.cert_id=g.id ORDER BY r.id DESC LIMIT 1), 'pass') <> 'fail'"
+            )
         sql += " ORDER BY g.issued_at DESC LIMIT ?"
         params.append(limit)
         return self.store.fetch_all(sql, tuple(params))
+
+    def list_rechecks(self, cert_id: Optional[int] = None, limit: int = 60) -> List[Dict[str, Any]]:
+        if cert_id is None:
+            return self.store.fetch_all(
+                "SELECT * FROM sb_cert_recheck ORDER BY id DESC LIMIT ?",
+                (limit,),
+            )
+        return self.store.fetch_all(
+            "SELECT * FROM sb_cert_recheck WHERE cert_id=? ORDER BY id DESC LIMIT ?",
+            (cert_id, limit),
+        )
+
+    def record_recheck(
+        self,
+        actor: OperatorProfile,
+        cert_id: int,
+        result: str,
+        reason: str = "",
+        witness: str = "",
+        moisture_pct: Optional[float] = None,
+        inspector: str = "",
+    ) -> Dict[str, Any]:
+        """登记复检结论。fail 只追加暂扣结论、不回销证面合格印泥——
+
+        发运/堆坨闸口通过「最新复检结论」裁定有效灯态（甲口径），
+        这样 CRY-02「旧绿灯 + 复检未过」的假绿才会被服务端同一事务拦下。
+        """
+        cert = self.get_cert(cert_id)
+        if not cert:
+            raise PolicyViolation("CERT_MISSING", "分级证不存在")
+        if result not in ("pass", "fail"):
+            raise PolicyViolation("RECHECK_RESULT", "复检结论只能是 pass 或 fail")
+        created_at = self.store.now_iso()
+        rid = self.store.execute(
+            """
+            INSERT INTO sb_cert_recheck(
+                cert_id, result, moisture_pct, note, inspector, witness, created_at
+            ) VALUES (?,?,?,?,?,?,?)
+            """,
+            (
+                cert_id,
+                result,
+                moisture_pct,
+                reason,
+                inspector or actor.display_name,
+                witness,
+                created_at,
+            ),
+        )
+        self.store.audit(
+            "grade_recheck",
+            "crystal_grade",
+            cert_id,
+            actor.username,
+            {
+                "recheck_id": rid,
+                "result": result,
+                "reason": reason,
+                "inspector": inspector or actor.display_name,
+                "witness": witness,
+            },
+        )
+        latest = self.store.fetch_one(
+            "SELECT * FROM sb_cert_recheck WHERE id=?", (rid,)
+        )
+        return {"recheck": latest, "cert": self.get_cert(cert_id) or {}}
 
     def get_cert(self, cert_id: int) -> Optional[Dict[str, Any]]:
         return self.store.fetch_one(

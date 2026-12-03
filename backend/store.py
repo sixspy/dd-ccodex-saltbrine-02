@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _THREAD_LOCAL = threading.local()
 
 DEFAULT_DB_ENV = "SALTBRINE_DB"
@@ -27,10 +27,13 @@ def resolve_db_path() -> str:
 
 
 def _connect(path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(path, check_same_thread=False)
+    conn = sqlite3.connect(path, check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    # 跨连接/多 worker 争写时等待锁而非立即 SQLITE_BUSY；最终不超卖仍由
+    # 发运事务内的条件原子 UPDATE（WHERE remain_ton >= ?）兜底。
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -167,6 +170,7 @@ class SaltbrineStore:
                 CREATE TABLE sb_resource_lock (
                     resource_key TEXT PRIMARY KEY,
                     holder TEXT NOT NULL,
+                    lease_token TEXT NOT NULL DEFAULT '',
                     acquired_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL
                 );
@@ -198,6 +202,32 @@ class SaltbrineStore:
                 );
                 """
             )
+        if from_ver < 4:
+            # saltbrine-02 / CRY-02：分级证复检台账。复检 fail 即触发分级暂扣，
+            # 证面旧 qualified=1 印泥保留为历史印记，有效绿灯由「最新复检结论」裁定。
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sb_cert_recheck (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    cert_id INTEGER NOT NULL,
+                    result TEXT NOT NULL CHECK(result IN ('pass','fail')),
+                    moisture_pct REAL,
+                    note TEXT NOT NULL DEFAULT '',
+                    inspector TEXT NOT NULL DEFAULT '',
+                    witness TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(cert_id) REFERENCES sb_crystal_grade(id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_recheck_cert ON sb_cert_recheck(cert_id);
+                """
+            )
+            lock_cols = [r[1] for r in conn.execute("PRAGMA table_info(sb_resource_lock)").fetchall()]
+            if "lease_token" not in lock_cols:
+                # 坨秤互斥的一次性租约令牌：每次 acquire 独立签发，release 凭令牌解绑，
+                # 杜绝同账号双请求凭 holder 名重入导致两路皆扣。
+                conn.execute(
+                    "ALTER TABLE sb_resource_lock ADD COLUMN lease_token TEXT NOT NULL DEFAULT ''"
+                )
         conn.execute(
             "INSERT OR REPLACE INTO sb_meta(key, value) VALUES('schema_version', ?)",
             (str(_SCHEMA_VERSION),),

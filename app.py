@@ -120,6 +120,18 @@ class ShipBody(BaseModel):
     mound_id: int
     ship_ton: float
     consignee: str
+    seal_checked: bool = False
+    scale_zeroed: bool = False
+    witness: str = ""
+
+
+class RecheckBody(BaseModel):
+    cert_id: int
+    result: str  # pass / fail
+    reason: str = ""
+    witness: str = ""
+    moisture_pct: Optional[float] = None
+    inspector: str = ""
 
 
 class RefractConnectBody(BaseModel):
@@ -334,6 +346,12 @@ def ship_list(_: SessionTicket = Depends(require_reader)):
     return {"items": ship_flow.list_shipments()}
 
 
+@app.get("/api/ship/lamp")
+def ship_lamp(_: SessionTicket = Depends(require_reader)):
+    """发运扣余页证灯：按甲口径（合格标记 + 最新复检结论 + 快照状态）裁定绿/红灯。"""
+    return {"items": ship_flow.lamp_status()}
+
+
 @app.post("/api/ship/dispatch")
 def ship_dispatch(body: ShipBody, ticket: SessionTicket = Depends(require_writer)):
     try:
@@ -342,6 +360,31 @@ def ship_dispatch(body: ShipBody, ticket: SessionTicket = Depends(require_writer
             body.mound_id,
             body.ship_ton,
             body.consignee,
+            seal_checked=body.seal_checked,
+            scale_zeroed=body.scale_zeroed,
+            witness=body.witness,
+        )
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
+
+
+@app.get("/api/crystal/rechecks")
+def crystal_rechecks(cert_id: Optional[int] = None, _: SessionTicket = Depends(require_reader)):
+    return {"items": crystal_flow.list_rechecks(cert_id)}
+
+
+@app.post("/api/crystal/recheck")
+def crystal_recheck(body: RecheckBody, ticket: SessionTicket = Depends(require_writer)):
+    try:
+        row = crystal_flow.record_recheck(
+            ticket.operator,
+            body.cert_id,
+            body.result,
+            reason=body.reason,
+            witness=body.witness,
+            moisture_pct=body.moisture_pct,
+            inspector=body.inspector,
         )
     except PolicyViolation as e:
         raise policy_to_http(e) from e

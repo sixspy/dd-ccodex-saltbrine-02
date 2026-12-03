@@ -318,3 +318,151 @@ table.sb-table {
   color: var(--sb-muted);
   margin-top: 1.5rem;
 }
+
+/* saltbrine-02 · 发运扣余页证灯与秤房规程 */
+.sb-section-title {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+  color: var(--sb-ocean);
+}
+
+.sb-lamp-section {
+  margin: 0 0 1.25rem;
+  padding: 0.9rem 1rem 1rem;
+  background: var(--sb-salt-white);
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+  box-shadow: 0 6px 22px var(--sb-shadow);
+}
+
+.sb-lamp-section .sb-footnote {
+  margin: 0 0 0.75rem;
+  line-height: 1.55;
+}
+
+.sb-lamp-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+}
+
+.sb-lamp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: var(--sb-radius);
+  border: 1.5px solid var(--sb-border);
+  background: var(--sb-foam);
+}
+
+.sb-lamp-card.sb-lamp-green {
+  border-color: #2e7d4f;
+  background: linear-gradient(160deg, #eef7f0, #f7faf5);
+}
+
+.sb-lamp-card.sb-lamp-red {
+  border-color: var(--sb-coral);
+  background: linear-gradient(160deg, #fdeee9, #fbf5f2);
+}
+
+.sb-lamp-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.sb-lamp-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.sb-lamp-dot-green {
+  background: #2e7d4f;
+  box-shadow: 0 0 0 4px rgba(46, 125, 79, 0.16);
+}
+
+.sb-lamp-dot-red {
+  background: var(--sb-coral);
+  box-shadow: 0 0 0 4px rgba(196, 92, 62, 0.18);
+}
+
+.sb-lamp-code {
+  font-size: 0.8rem;
+  color: var(--sb-muted);
+}
+
+.sb-lamp-tag {
+  margin-left: auto;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.sb-lamp-tag-green {
+  background: #d8efe0;
+  color: #1f5c39;
+}
+
+.sb-lamp-tag-red {
+  background: #f8d9cf;
+  color: #8a2f18;
+}
+
+.sb-lamp-meta {
+  font-size: 0.82rem;
+  color: var(--sb-muted);
+}
+
+.sb-lamp-ok {
+  font-size: 0.82rem;
+  color: #1f5c39;
+}
+
+.sb-lamp-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+  color: #8a2f18;
+  line-height: 1.45;
+}
+
+.sb-lamp-pick {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.82rem;
+}
+
+.sb-ritual {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin: 0.6rem 0 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px dashed var(--sb-border);
+  border-radius: var(--sb-radius);
+  background: rgba(232, 220, 200, 0.35);
+}
+
+.sb-ritual-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--sb-text);
+  cursor: pointer;
+}
+
+.sb-ritual-item input {
+  margin-top: 0.25rem;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}

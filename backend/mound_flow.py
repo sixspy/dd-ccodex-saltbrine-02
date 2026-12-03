@@ -26,15 +26,28 @@ class SaltMoundFlow(StoreBindingMixin):
         return BrinePolicy(self.store)
 
     def list_mounds(self, limit: int = 60) -> List[Dict[str, Any]]:
-        return self.store.fetch_all(
+        rows = self.store.fetch_all(
             """
-            SELECT m.*, g.cert_code, g.grade_class
+            SELECT m.*, g.cert_code, g.grade_class, g.qualified AS cert_qualified,
+                   g.voided AS cert_voided, s.status AS seal_status,
+                   (SELECT r.result FROM sb_cert_recheck r
+                      WHERE r.cert_id=g.id ORDER BY r.id DESC LIMIT 1) AS recheck_result
             FROM sb_salt_mound m
             JOIN sb_crystal_grade g ON g.id=m.grade_cert_id
+            JOIN sb_brine_seal s ON s.id=g.brine_seal_id
             ORDER BY m.stacked_at DESC LIMIT ?
             """,
             (limit,),
         )
+        for row in rows:
+            lamp = self.policy.grade_lamp(
+                {"id": row["grade_cert_id"], "qualified": row["cert_qualified"],
+                 "voided": row["cert_voided"]},
+                seal_status=row["seal_status"],
+            )
+            row["lamp"] = lamp["lamp"]
+            row["lamp_reasons"] = lamp["reasons"]
+        return rows
 
     def get_mound(self, mound_id: int) -> Optional[Dict[str, Any]]:
         return self.store.fetch_one(

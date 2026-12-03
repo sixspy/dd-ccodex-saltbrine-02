@@ -123,6 +123,14 @@
     box.classList.remove("sb-hidden");
   }
 
+  /** 静态表单只绑定一次 submit：pageXxx() 成功后会重入刷新，若重复 addEventListener
+   *  会让一次点击扇出多个相同 POST（发运扣余为资金/库存路径，尤须避免）。 */
+  function bindSubmitOnce(form, handler) {
+    if (!form || form.dataset.sbSubmitBound === "1") return;
+    form.dataset.sbSubmitBound = "1";
+    form.addEventListener("submit", handler);
+  }
+
   function formatTon(v) {
     const n = Number(v);
     if (Number.isNaN(n)) return "—";
@@ -211,7 +219,7 @@
   const form = document.getElementById("sb-tide-form");
     if (form && user.role === "writer") {
       form.classList.remove("sb-hidden");
-      form.addEventListener("submit", async function (ev) {
+      bindSubmitOnce(form, async function (ev) {
         ev.preventDefault();
         const fd = new FormData(form);
         try {
@@ -249,7 +257,7 @@
     const form = document.getElementById("sb-evap-form");
     const user = getUser();
     if (form && user.role === "writer") {
-      form.addEventListener("submit", async function (ev) {
+      bindSubmitOnce(form, async function (ev) {
         ev.preventDefault();
         const fd = new FormData(form);
         try {
@@ -343,13 +351,43 @@
       { key: "grade_class" },
       { key: "net_ton", format: formatTon },
       { key: "qualified", format: function (v) {
-          return v ? "合格" : "不合格";
+          return v ? "合格（证面印泥）" : "不合格";
         } },
+      {
+        key: "recheck_result",
+        format: function (v) {
+          if (v === "fail") return "未过·暂扣红灯";
+          if (v === "pass") return "通过·绿灯恢复";
+          return "无复检";
+        },
+      },
     ]);
-    const form = document.getElementById("sb-grade-form");
     const user = getUser();
+    const recheckForm = document.getElementById("sb-recheck-form");
+    if (recheckForm && user.role === "writer") {
+      bindSubmitOnce(recheckForm, async function (ev) {
+        ev.preventDefault();
+        const fd = new FormData(recheckForm);
+        try {
+          await api("/api/crystal/recheck", {
+            method: "POST",
+            body: {
+              cert_id: parseInt(fd.get("cert_id"), 10),
+              result: fd.get("result"),
+              reason: fd.get("reason") || "",
+              witness: fd.get("witness") || "",
+            },
+          });
+          showAlert("sb-crystal-alert", "复检结论已登记，证灯与发运闸口已按最新结论裁定", false);
+          pageCrystal();
+        } catch (err) {
+          showAlert("sb-crystal-alert", err.message, true);
+        }
+      });
+    }
+    const form = document.getElementById("sb-grade-form");
     if (form && user.role === "writer") {
-      form.addEventListener("submit", async function (ev) {
+      bindSubmitOnce(form, async function (ev) {
         ev.preventDefault();
         const fd = new FormData(form);
         try {
@@ -379,13 +417,20 @@
       { key: "mound_code" },
       { key: "yard_slot" },
       { key: "cert_code" },
+      {
+        key: "lamp",
+        format: function (v, row) {
+          if (v === "red") return "🔴 " + ((row.lamp_reasons || []).join("；") || "证不可用");
+          return "🟢 证合格" + (row.recheck_result === "pass" ? "（复检通过）" : "");
+        },
+      },
       { key: "stacked_ton", format: formatTon },
       { key: "remain_ton", format: formatTon },
     ]);
     const form = document.getElementById("sb-mound-form");
     const user = getUser();
     if (form && user.role === "writer") {
-      form.addEventListener("submit", async function (ev) {
+      bindSubmitOnce(form, async function (ev) {
         ev.preventDefault();
         const fd = new FormData(form);
         try {
@@ -406,6 +451,80 @@
     }
   }
 
+  /** 甲口径证灯纯判定：有效绿灯 = 未作废 + 证面合格 + 最新复检非 fail + 快照封存。
+   *  CRY-02 假绿：qualified 仍为 1 但最新复检 result=fail → 必须红灯。 */
+  function shipLampState(row) {
+    const reasons = [];
+    if (Number(row.voided) === 1 || row.voided === true) reasons.push("分级证已作废");
+    if (Number(row.qualified) !== 1 && row.qualified !== true) reasons.push("分级证未合格");
+    if (row.recheck_result === "fail") {
+      reasons.push("复检未过已暂扣（GRADE_HOLD），证面旧合格印泥不得作绿灯");
+    }
+    if (row.seal_status && row.seal_status !== "sealed") reasons.push("关联卤度快照未封存");
+    if (Array.isArray(row.reasons) && row.reasons.length && !reasons.length) {
+      row.reasons.forEach(function (r) { if (r) reasons.push(r); });
+    }
+    return { lamp: reasons.length ? "red" : "green", reasons: reasons };
+  }
+
+  let shipLampCache = [];
+
+  function renderShipLamps(items) {
+    shipLampCache = items || [];
+    const box = document.getElementById("sb-ship-lamp");
+    if (!box) return;
+    if (!shipLampCache.length) {
+      box.innerHTML = '<p class="sb-footnote">暂无堆坨证灯数据</p>';
+      return;
+    }
+    box.innerHTML = shipLampCache
+      .map(function (r) {
+        const st = shipLampState(r);
+        const reasons = st.reasons.length
+          ? '<div class="sb-lamp-reasons">' +
+            st.reasons.map(function (x) { return "<span>⚠ " + escapeHtml(x) + "</span>"; }).join("") +
+            "</div>"
+          : '<div class="sb-lamp-ok">✓ 证印泥与复检结论一致，准予秤读扣余</div>';
+        return (
+          '<article class="sb-lamp-card sb-lamp-' + st.lamp + '">' +
+          '<div class="sb-lamp-head">' +
+          '<span class="sb-lamp-dot sb-lamp-dot-' + st.lamp + '" aria-hidden="true"></span>' +
+          "<strong>" + escapeHtml(r.mound_code || ("坨#" + r.mound_id)) + "</strong>" +
+          '<span class="sb-lamp-code">' + escapeHtml(r.cert_code || "") + "</span>" +
+          '<span class="sb-lamp-tag sb-lamp-tag-' + st.lamp + '">' +
+          (st.lamp === "green" ? "绿灯" : "红灯") + "</span>" +
+          "</div>" +
+          '<div class="sb-lamp-meta">垛位 ' + escapeHtml(r.yard_slot || "—") +
+          " · 余盐 " + formatTon(r.remain_ton) + " · 复检 " +
+          escapeHtml(r.recheck_result || "无") + "</div>" +
+          reasons +
+          '<button type="button" class="sb-btn sb-btn-secondary sb-lamp-pick" ' +
+          'data-mound-id="' + r.mound_id + '" data-lamp="' + st.lamp + '">选用此坨</button>' +
+          "</article>"
+        );
+      })
+      .join("");
+    box.querySelectorAll(".sb-lamp-pick").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const input = document.querySelector('#sb-ship-form [name="mound_id"]');
+        const lamp = btn.getAttribute("data-lamp");
+        if (input) input.value = btn.getAttribute("data-mound-id");
+        showAlert(
+          "sb-ship-alert",
+          "已选用堆坨 " + btn.getAttribute("data-mound-id") + "（" +
+            (lamp === "green" ? "绿灯，仍须完成秤房三项勾验" : "红灯，禁止扣坨发运") + "）",
+          lamp !== "green"
+        );
+      });
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   async function pageShip() {
     requireAuth();
     mountTopbar("ship");
@@ -417,22 +536,59 @@
       { key: "consignee" },
       { key: "shipped_at" },
     ]);
+    try {
+      const lampData = await api("/api/ship/lamp");
+      renderShipLamps(lampData.items || []);
+    } catch (_lampErr) {
+      renderShipLamps([]);
+      showAlert("sb-ship-alert", "证灯数据装载失败：" + (_lampErr.message || "未知错误"), true);
+    }
     const form = document.getElementById("sb-ship-form");
     const user = getUser();
     if (form && user.role === "writer") {
-      form.addEventListener("submit", async function (ev) {
+      bindSubmitOnce(form, async function (ev) {
         ev.preventDefault();
         const fd = new FormData(form);
+        const moundId = parseInt(fd.get("mound_id"), 10);
+        const sealRead = !!form.querySelector('[data-sb-ritual="seal-read"]').checked;
+        const scaleZero = !!form.querySelector('[data-sb-ritual="scale-zero"]').checked;
+        const witness = (fd.get("witness") || "").toString().trim();
+
+        // 页面层假绿闸：所选坨证灯为红则直接拦下，不发请求。
+        const lampRow = shipLampCache.find(function (r) { return Number(r.mound_id) === moundId; });
+        if (lampRow) {
+          const st = shipLampState(lampRow);
+          if (st.lamp === "red") {
+            showAlert("sb-ship-alert", "证灯红灯，禁止扣坨秤读：" + st.reasons.join("；"), true);
+            return;
+          }
+        }
+        // 南堤秤房规程：对读印泥 → 刮砣校零 → 司磅长竹册双签，缺一不可。
+        if (!sealRead) {
+          showAlert("sb-ship-alert", "规程未竟：须先对读分级证印泥与复检结论，再准许扣坨余盐秤读。", true);
+          return;
+        }
+        if (!scaleZero) {
+          showAlert("sb-ship-alert", "规程未竟：石秤砣结盐须刮净再校零；缺证坨不得借临时砝码顶替。", true);
+          return;
+        }
+        if (!witness) {
+          showAlert("sb-ship-alert", "规程未竟：司磅长须在竹册证人栏双签后方可发运。", true);
+          return;
+        }
         try {
           await api("/api/ship/dispatch", {
             method: "POST",
             body: {
-              mound_id: parseInt(fd.get("mound_id"), 10),
+              mound_id: moundId,
               ship_ton: parseFloat(fd.get("ship_ton")),
               consignee: fd.get("consignee"),
+              seal_checked: sealRead,
+              scale_zeroed: scaleZero,
+              witness: witness,
             },
           });
-          showAlert("sb-ship-alert", "发运扣坨已记账", false);
+          showAlert("sb-ship-alert", "发运扣余已按甲口径同事务记账，扣余日志与发运单骑缝对齐。", false);
           pageShip();
         } catch (err) {
           showAlert("sb-ship-alert", err.message, true);
@@ -498,5 +654,7 @@
     mountTopbar: mountTopbar,
     showAlert: showAlert,
     renderTable: renderTable,
+    shipLampState: shipLampState,
+    escapeHtml: escapeHtml,
   };
 })();
